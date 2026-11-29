@@ -41,11 +41,26 @@ or just:
 
 #### run a one-off script in a container
 
-`docker-compose exec php python halicrime.py load_data`
+`docker-compose exec php python3 halicrime.py load_data`
 
 and:
 
 `docker-compose exec php php notifier.php`
+
+The map displays events from the last 30 days. Imports run at container startup
+and at 22:00 on Mondays and Fridays in the container's timezone. Scheduled import
+and notifier output is saved to `logs/scheduled-import.log`; import summaries and
+row errors are saved to `logs/halicrime.log`.
+
+To restore missing data, run the import command above. It reconciles the feed
+with the database even when the downloaded file has not changed.
+ArcGIS may return an `InProgress` response while generating its export. The
+importer retries this response and preserves the cached GeoJSON if it is still
+unavailable after four attempts.
+
+Run the import regression tests without sending notifications:
+
+`docker-compose run --rm --no-deps --entrypoint python3 php -m unittest discover -s tests -v`
 
 ## db backup and restoration
 

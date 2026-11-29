@@ -10,7 +10,7 @@ Pre-reqs:
 sudo pip install twython
 '''
 
-import urllib
+import urllib.request
 import datetime
 from dateutil import parser
 import pymysql as MySQLdb
@@ -18,9 +18,9 @@ import twython
 import os
 import sys
 import logging
-import filecmp
 import shutil
 import json
+import time
 from pyproj import Transformer
 
 CURRENT_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -73,9 +73,28 @@ def get_message_format():
     return message_format
 
 
+def download_geojson():
+    '''Wait for ArcGIS to finish generating its download before importing it.'''
+    for attempt in range(4):
+        with urllib.request.urlopen(DATA_URL, timeout=30) as response:
+            data = json.load(response)
+        if data.get('status') in ('InProgress', 'Pending'):
+            if attempt == 3:
+                raise RuntimeError('ArcGIS download is still being generated; retry the import later.')
+            logging.info('ArcGIS download is being generated; retrying in 5 seconds.')
+            time.sleep(5)
+            continue
+        if data.get('type') != 'FeatureCollection' or not isinstance(data.get('features'), list):
+            raise ValueError('ArcGIS did not return a GeoJSON FeatureCollection.')
+        return data
+
+
 def load_data():
-    '''Download latest CSV file and load any new data into DB'''
+    '''Download the latest GeoJSON and load any missing events into DB.'''
     db = get_db_connection()
+
+    print('Downloading latest GEOJSON.')
+    data = download_geojson()
 
     # Delete old event file and move current file to prev
     DATA_DIR = os.path.join(CURRENT_DIR, 'data')
@@ -90,26 +109,22 @@ def load_data():
     if os.path.isfile(latest):
         shutil.move(latest, prev)
 
-    # Download CSV
-    print('Downloading latest GEOJSON.')
-    with urllib.request.urlopen(DATA_URL) as response, open(latest, "wb") as out_file:
-        out_file.write(response.read())
+    # Keep only validated GeoJSON in the local download history.
+    with open(latest, 'w') as out_file:
+        json.dump(data, out_file)
 
-    # Check if new file is same as old
-    if os.path.isfile(prev) and filecmp.cmp(latest, prev):
-        print('No new data in GEOJSON.')
-        logging.info('No new data in GEOJSON.')
-        return
+    # Always reconcile the feed with the database. An unchanged download does
+    # not mean a previous import succeeded (or that the database still has it).
 
     new_events = 0
 
 
-    # If it has new data, load data into DB
+    # Reconcile downloaded events with the database.
     with open(latest, 'r') as geojson_file:
         data = json.load(geojson_file)
 
         # @since Sep 13, 2025 this is no longer lat/lng (EPSG:4326), but "EPSG:3857"
-        crs = data['crs']['properties']['name']
+        crs = data.get('crs', {}).get('properties', {}).get('name', 'EPSG:4326')
 
         transformer = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
 
@@ -140,10 +155,10 @@ def load_data():
                        SELECT *
                        FROM `events`
                        WHERE
-                        `date` = "%s"
+                        `date` = %s
                         AND `event_id` = %s
                         AND `event_type_id` = %s
-                       """ % (event_date, event_id, event_type_id))
+                       """, (event_date, event_id, event_type_id))
             if db.rowcount != 0:
                 print('Already in DB.')
                 continue
@@ -155,10 +170,10 @@ def load_data():
             insert_query = """
                            INSERT INTO
                             `events` (`date_added`, `latitude`, `longitude`, `event_id`, `date`, `street_name`, `event_type_id`, `event_type`)
-                           VALUES (CURRENT_DATE(), %s, %s, %s, "%s", "%s", %s, "%s")
-                           """ % (latitude, longitude, event_id, event_date, street_name,
-                                  event_type_id, event_type_name)
-            db.execute(insert_query)
+                           VALUES (CURRENT_DATE(), %s, %s, %s, %s, %s, %s, %s)
+                           """
+            db.execute(insert_query, (latitude, longitude, event_id, event_date, street_name,
+                                      event_type_id, event_type_name))
     db.close()
     logging.info("Saved %i new events to database." % new_events)
 

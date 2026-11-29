@@ -1,2 +1,2 @@
-# m h  dom mon dow   command
-0 22 * * 1,5   /usr/bin/python /app/halicrime.py load_data && /usr/local/bin/php /app/notifier.php
+# m h  dom mon dow user command
+0 22 * * 1,5 root (/usr/bin/python3 /app/halicrime.py load_data && /usr/local/bin/php /app/notifier.php) >> /app/logs/scheduled-import.log 2>&1

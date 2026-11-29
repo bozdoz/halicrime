@@ -1,4 +1,4 @@
-FROM php:8.4.12-fpm
+FROM php:8.4.28-fpm-trixie
 
 WORKDIR /app
 
@@ -46,7 +46,7 @@ COPY ./docker/docker-entrypoint.sh /usr/local/bin/
 #
 COPY ./docker/notifier-cron /etc/cron.d
 RUN chmod 0644 /etc/cron.d/notifier-cron \
-    && crontab /etc/cron.d/notifier-cron
+    && mkdir -p /app/logs
 
 #
 # copy the rest
